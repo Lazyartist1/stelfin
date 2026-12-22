@@ -512,7 +512,9 @@ func TestAFailedCommandIsNotSilence(t *testing.T) {
 	h.out = &fakeReplier{}
 
 	h.sender.executeErr = errors.New(`load account GABC: Get "https://horizon.example/accounts/GABC": TLS handshake timeout`)
-	err := h.handle(t, message("-429002", "execute", ""))
+	// The message's request ID, as the server gives it one.
+	ctx := api.WithRequestID(context.Background(), "7f3a2c19d0e4b5a6")
+	err := h.svc.Handle(ctx, message("-429002", "execute", ""), h.out, stubLinker{})
 	if err == nil {
 		t.Fatal("the failure was swallowed; it has to reach the log")
 	}
@@ -520,6 +522,11 @@ func TestAFailedCommandIsNotSilence(t *testing.T) {
 	body := h.out.only(t).Text
 	if !strings.Contains(body, "Nothing was sent or changed") {
 		t.Errorf("reply does not say what state things are in:\n%s", body)
+	}
+	// A reference the person can quote, which finds the line the error is
+	// logged with.
+	if !strings.HasSuffix(body, "Reference: 7f3a2c19") {
+		t.Errorf("reply does not end with the message's reference:\n%s", body)
 	}
 	for _, leak := range []string{"horizon.example", "GABC", "TLS"} {
 		if strings.Contains(body, leak) {

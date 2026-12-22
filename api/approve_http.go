@@ -18,10 +18,10 @@ func (s *Server) handleProposal(w http.ResponseWriter, r *http.Request) {
 
 	view, err := s.svc.LoadProposal(r.Context(), scope, id)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, proposalBody(view, s.cfg.NetworkPassphrase))
+	s.writeJSON(w, r, http.StatusOK, proposalBody(view, s.cfg.NetworkPassphrase))
 }
 
 type approveRequest struct {
@@ -50,10 +50,10 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 	// only an audit note — one the token already carries.
 	view, err := s.svc.Approve(r.Context(), scope, id, req.SignedXDR, 0)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, proposalBody(view, s.cfg.NetworkPassphrase))
+	s.writeJSON(w, r, http.StatusOK, proposalBody(view, s.cfg.NetworkPassphrase))
 }
 
 // handleExecute submits a proposal that has reached its threshold.
@@ -69,10 +69,10 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request) {
 
 	result, err := s.svc.ExecuteProposal(r.Context(), scope, id, 0)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{
+	s.writeJSON(w, r, http.StatusOK, map[string]any{
 		"hash":   result.Hash,
 		"ledger": result.Ledger,
 	})
@@ -93,7 +93,7 @@ func (s *Server) authoriseApprove(
 	}
 	scope, id, err := s.cfg.Approvals.Verify(token)
 	if err != nil {
-		s.log.Warn("approve token refused", "error", err)
+		s.logFor(r.Context()).Warn("approve token refused", "error", err)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return Scope{}, 0, false
 	}

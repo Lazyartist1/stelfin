@@ -281,7 +281,7 @@ func (s *Server) handleStatement(w http.ResponseWriter, r *http.Request) {
 	}
 	st, err := s.svc.Statement(r.Context(), scope, treasury, from, until)
 	if err != nil {
-		s.writeError(w, err)
+		s.writeError(w, r, err)
 		return
 	}
 
@@ -289,7 +289,7 @@ func (s *Server) handleStatement(w http.ResponseWriter, r *http.Request) {
 	// response rather than half a file that looks whole.
 	var body strings.Builder
 	if err := WriteStatementCSV(&body, st); err != nil {
-		s.log.Error("write statement", "error", err)
+		s.logFor(r.Context()).Error("write statement", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -300,6 +300,6 @@ func (s *Server) handleStatement(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	if _, err := io.WriteString(w, body.String()); err != nil {
-		s.log.Warn("send statement", "error", err)
+		s.logFor(r.Context()).Warn("send statement", "error", err)
 	}
 }
