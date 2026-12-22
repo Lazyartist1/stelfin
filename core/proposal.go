@@ -526,7 +526,7 @@ func (s *Service) namedProposal(ctx context.Context, r *request) (*api.ProposalV
 // caller has nothing left to do.
 func (s *Service) soleTreasury(ctx context.Context, r *request) (store.Treasury, error) {
 	name := strings.TrimSpace(r.msg.Options["treasury"])
-	if name == "" && (r.msg.Command == "pay" || r.msg.Command == "statement" || r.msg.Command == "policy") {
+	if name == "" && (r.msg.Command == "pay" || r.msg.Command == "statement" || r.msg.Command == "history" || r.msg.Command == "policy") {
 		// Wherever in the line it was written. /pay's own reading takes
 		// everything after the address as a memo, and /statement everything
 		// else as its period, so a treasury named after some other
