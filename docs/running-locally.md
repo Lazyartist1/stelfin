@@ -223,6 +223,7 @@ sign their own call; stelfin pays the fee.
 | a proposer | `/rules timelock:2d limit:50 window:1d` | Proposes changing the rules. What is not named stays as it is. |
 | a voter | `/spend 20 to G…` | Pays out on their signature alone, up to the allowance the voters set. None, by default. |
 | anyone with a role | `/proposals` | Each treasury's proposals. A contract numbers its own. |
+| anyone with a role | `/proposals 12` | What happened to proposal #12, in order: who created it, who signed, and how it ended. |
 
 With both kinds of treasury in one workspace, a command about a numbered
 proposal is asked which: `treasury:ops`. On Discord that is an option of the

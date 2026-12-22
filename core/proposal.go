@@ -381,6 +381,13 @@ func (s *Service) proposals(ctx context.Context, r *request) error {
 	if _, err := s.store.ExpireProposals(ctx); err != nil {
 		return err
 	}
+	arg := strings.TrimSpace(r.msg.Options["id"])
+	if arg == "" {
+		arg = strings.TrimSpace(r.msg.Args)
+	}
+	if arg != "" {
+		return s.proposalHistory(ctx, r, arg)
+	}
 	list, err := s.store.Proposals(ctx, r.org.ID, 10)
 	if err != nil {
 		return err
@@ -520,6 +527,82 @@ func (s *Service) namedProposal(ctx context.Context, r *request) (*api.ProposalV
 	return view, nil
 }
 
+// proposalHistory answers /proposals <number>: the proposal, and everything
+// that happened to it in order, with who did it and when.
+//
+// A number from another workspace is answered exactly as one that does not
+// exist: both reads are held to the asker's org, so there is nothing to tell
+// them apart by.
+func (s *Service) proposalHistory(ctx context.Context, r *request, arg string) error {
+	var n int64
+	if _, err := fmt.Sscanf(strings.TrimPrefix(arg, "#"), "%d", &n); err != nil || n <= 0 {
+		return r.reply(ctx, fmt.Sprintf("I couldn't read %q as a proposal number.", arg))
+	}
+	id := store.ProposalID(n)
+	p, err := s.store.Proposal(ctx, r.org.ID, id)
+	if errors.Is(err, store.ErrNoProposal) {
+		return r.reply(ctx, fmt.Sprintf("There's no proposal #%d here.", id))
+	}
+	if err != nil {
+		return err
+	}
+	treasury, err := s.store.Treasury(ctx, r.org.ID, p.Treasury)
+	if err != nil {
+		return err
+	}
+	events, err := s.store.ProposalHistory(ctx, r.org.ID, id)
+	if err != nil {
+		return err
+	}
+
+	const when = "2 Jan 15:04 MST"
+	var b strings.Builder
+	fmt.Fprintf(&b, "Proposal #%d · %s · %s\n", p.ID, p.Kind, p.Status)
+	fmt.Fprintf(&b, "\nTreasury: %s", treasuryName(treasury))
+	if p.Amount > 0 {
+		fmt.Fprintf(&b, "\nAmount: %s", p.Amount.Display())
+	}
+	if p.Status == store.ProposalOpen {
+		fmt.Fprintf(&b, "\nExpires: %s", p.ExpiresAt.UTC().Format(when))
+	} else {
+		fmt.Fprintf(&b, "\nSigning window: until %s", p.ExpiresAt.UTC().Format(when))
+	}
+
+	b.WriteString("\n\nWhat happened:")
+	for _, e := range events {
+		fmt.Fprintf(&b, "\n· %s · %s", e.CreatedAt.UTC().Format(when), e.Kind)
+		if who := eventActor(e); who != "" {
+			fmt.Fprintf(&b, " by %s", who)
+		}
+		if e.Detail != "" && e.Detail != p.Kind {
+			fmt.Fprintf(&b, ": %s", e.Detail)
+		}
+	}
+	return r.reply(ctx, b.String())
+}
+
+// eventActor is who an event in a proposal's history is shown as done by.
+//
+// Some events record no person on purpose. Submitting, executing and failing
+// are the deployment's: collecting the signatures is the authorisation, and
+// whoever pressed the button afterwards is not recorded. Expiry and
+// superseding are the deployment's too. A cancellation names the member in its
+// detail, so it is shown with no actor rather than with a wrong one. Anything
+// else that names nobody was done by a person who can no longer be found.
+func eventActor(e store.ProposalEvent) string {
+	if e.ActorName != "" {
+		return e.ActorName
+	}
+	switch e.Kind {
+	case store.EventExpired, store.EventSuperseded, store.EventSubmitted, store.EventExecuted, store.EventFailed:
+		return "stelfin"
+	case store.EventCancelled:
+		return ""
+	default:
+		return "someone no longer here"
+	}
+}
+
 // soleTreasury picks the workspace's treasury, or explains why it cannot.
 //
 // A zero-valued Treasury with a nil error means a reply was already sent — the
@@ -656,7 +739,8 @@ func (s *Service) proposalCommands() []*command {
 		},
 		{
 			name:        "proposals",
-			description: "List recent proposals",
+			description: "List recent proposals, or show one's history",
+			options:     []chat.Option{{Name: "id", Description: "A proposal number, to see what happened to it", Type: chat.OptString}},
 			minRole:     chat.RoleObserver,
 			run:         func(ctx context.Context, s *Service, r *request) error { return s.proposals(ctx, r) },
 		},

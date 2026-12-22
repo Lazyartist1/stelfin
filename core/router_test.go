@@ -205,6 +205,7 @@ func (f *fakeSender) ProposePayment(
 		Digest:      digest[:],
 		CreatedBy:   p.CreatedBy,
 		ExpiresAt:   time.Now().Add(72 * time.Hour),
+		Amount:      p.Amount,
 	})
 	if err != nil {
 		return nil, err

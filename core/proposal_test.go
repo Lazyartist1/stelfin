@@ -498,6 +498,110 @@ func TestProposalsLists(t *testing.T) {
 	}
 }
 
+// latestProposal is the newest proposal in org, for a test that has just made
+// one.
+func latestProposal(t *testing.T, h *harness, org store.Org) store.Proposal {
+	t.Helper()
+	list, err := h.store.Proposals(context.Background(), org.ID, 1)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("proposals: %d, %v", len(list), err)
+	}
+	return list[0]
+}
+
+func TestProposalsWithANumberShowsWhatHappened(t *testing.T) {
+	h := newHarness(t, true)
+	ctx := context.Background()
+	org, _ := proposerIn(t, h, "-420030")
+	if err := h.handle(t, payMessage("-420030", "10", keypair.MustRandom().Address())); err != nil {
+		t.Fatalf("pay: %v", err)
+	}
+	p := latestProposal(t, h, org)
+
+	// bea signs, and the deployment submits it.
+	bea, err := h.store.EnsureMember(ctx, org.ID, chat.Telegram, "4242", "bea")
+	if err != nil {
+		t.Fatalf("bea: %v", err)
+	}
+	var beaIdentity store.IdentityID
+	if err := testPool.QueryRow(ctx, `SELECT id FROM user_identities WHERE org_id = $1 AND member_id = $2`,
+		int64(org.ID), int64(bea.ID)).Scan(&beaIdentity); err != nil {
+		t.Fatalf("bea's identity: %v", err)
+	}
+	signer := keypair.MustRandom().Address()
+	if err := h.store.AddSignature(ctx, org.ID, p.ID, store.ProposalSignature{
+		Signer: signer, Signature: make([]byte, 64), Weight: 1, AddedBy: beaIdentity,
+	}); err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	if err := h.store.ResolveProposal(ctx, org.ID, p.ID, store.ProposalExecuted, strings.Repeat("ab", 32), "", 0); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+
+	for _, args := range []string{fmt.Sprint(p.ID), fmt.Sprintf("#%d", p.ID)} {
+		body := h.say(t, "-420030", "proposals", args)
+		mentions(t, body, fmt.Sprintf("Proposal #%d · payment · executed", p.ID), "Amount: 10",
+			"created by bo", "signed by bea: "+signer, "executed by stelfin")
+		created, signed, executed := strings.Index(body, "created by"), strings.Index(body, "signed by"), strings.Index(body, "executed by")
+		if created >= signed || signed >= executed {
+			t.Errorf("events are not in order:\n%s", body)
+		}
+	}
+
+	// The Discord option says the same thing.
+	m := message("-420030", "proposals", "")
+	m.Options = map[string]string{"id": fmt.Sprint(p.ID)}
+	h.out = &fakeReplier{}
+	if err := h.handle(t, m); err != nil {
+		t.Fatalf("proposals id: %v", err)
+	}
+	mentions(t, h.out.only(t).Text, "signed by bea")
+
+	// Without a number it is the list it always was.
+	mentions(t, h.say(t, "-420030", "proposals", ""), "Recent proposals for")
+	mentions(t, h.say(t, "-420030", "proposals", "twelve"), `I couldn't read "twelve" as a proposal number.`)
+}
+
+func TestEventsThatNameNobodyAreStillSaid(t *testing.T) {
+	for _, c := range []struct {
+		event store.ProposalEvent
+		want  string
+	}{
+		{store.ProposalEvent{Kind: store.EventSigned, ActorName: "bea"}, "bea"},
+		{store.ProposalEvent{Kind: store.EventExpired}, "stelfin"},
+		{store.ProposalEvent{Kind: store.EventExecuted}, "stelfin"},
+		{store.ProposalEvent{Kind: store.EventSigned, Actor: 9}, "someone no longer here"},
+		{store.ProposalEvent{Kind: store.EventCreated}, "someone no longer here"},
+		{store.ProposalEvent{Kind: store.EventCancelled, Detail: "withdrawn by member #5"}, ""},
+	} {
+		if got := eventActor(c.event); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.event, got, c.want)
+		}
+	}
+}
+
+// TestAProposalNumberFromAnotherWorkspaceIsNotThere: a number is not a secret,
+// and somebody in one workspace typing another's must learn nothing from it,
+// not even that it exists.
+func TestAProposalNumberFromAnotherWorkspaceIsNotThere(t *testing.T) {
+	h := newHarness(t, true)
+	proposerIn(t, h, "-420031")
+	theirs, _ := proposerIn(t, h, "-420032")
+	if err := h.handle(t, payMessage("-420032", "10", keypair.MustRandom().Address())); err != nil {
+		t.Fatalf("pay: %v", err)
+	}
+	foreign := latestProposal(t, h, theirs)
+
+	got := h.say(t, "-420031", "proposals", fmt.Sprint(foreign.ID))
+	want := fmt.Sprintf("There's no proposal #%d here.", foreign.ID)
+	if got != want {
+		t.Errorf("another workspace's proposal: %q, want %q", got, want)
+	}
+	if got, want := h.say(t, "-420031", "proposals", "999999999"), "There's no proposal #999999999 here."; got != want {
+		t.Errorf("a missing proposal: %q, want %q", got, want)
+	}
+}
+
 // TestAFailedCommandIsNotSilence: an error that reaches only the log looks,
 // from the chat, exactly like a bot that is not there. The member is told it
 // failed and that nothing changed — and none of the error's own text, which can
